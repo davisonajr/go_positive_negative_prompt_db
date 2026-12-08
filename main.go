@@ -23,6 +23,8 @@ func main() {
 		err = cmdCreate(args)
 	case "list":
 		err = cmdList(args)
+	case "tui", "browse":
+		err = cmdTUI(args)
 	case "get":
 		err = cmdGet(args)
 	case "update":
@@ -216,6 +218,7 @@ Usage:
   superdoutor init [flags]           Create ~/.superdoutor/ folder and database
   superdoutor create --positive P --negative N [flags]
   superdoutor list [flags]
+  superdoutor tui [flags]            Interactive TUI browser (alias: browse)
   superdoutor get --id ID [flags]
   superdoutor update --id ID [--positive P] [--negative N] [flags]
   superdoutor delete --id ID [flags]
