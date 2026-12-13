@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -31,6 +36,8 @@ func main() {
 		err = cmdUpdate(args)
 	case "delete":
 		err = cmdDelete(args)
+	case "generate", "run":
+		err = cmdGenerate(args)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -204,6 +211,119 @@ func cmdDelete(args []string) error {
 	return nil
 }
 
+func cmdGenerate(args []string) error {
+	fs := flag.NewFlagSet("generate", flag.ExitOnError)
+	workflow := fs.String("workflow", "", "path to workflow JSON file (API format, required)")
+	promptID := fs.Int64("prompt-id", 0, "prompt ID from database")
+	positive := fs.String("positive", "", "positive prompt")
+	negative := fs.String("negative", "", "negative prompt")
+	server := fs.String("server", "http://192.168.100.2:8188", "ComfyUI server URL")
+	clientID := fs.String("client-id", "superdoutor-cli", "ComfyUI client ID")
+	posNode := fs.String("pos-node", "6", "positive prompt node ID in workflow JSON")
+	negNode := fs.String("neg-node", "7", "negative prompt node ID in workflow JSON")
+	dbPath := fs.String("db", "", "database path")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if *workflow == "" {
+		return fmt.Errorf("--workflow is required")
+	}
+
+	// Fetch prompts from DB if prompt-id is provided
+	if *promptID > 0 {
+		db, err := Open(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		p, err := Get(db, *promptID)
+		if err != nil {
+			return err
+		}
+		*positive = p.Positive
+		*negative = p.Negative
+	}
+
+	if *positive == "" || *negative == "" {
+		return fmt.Errorf("both positive and negative prompts are required (provide --prompt-id, or --positive and --negative)")
+	}
+
+	// Read workflow JSON
+	data, err := os.ReadFile(*workflow)
+	if err != nil {
+		return fmt.Errorf("failed to read workflow: %w", err)
+	}
+
+	var workflowMap map[string]interface{}
+	if err := json.Unmarshal(data, &workflowMap); err != nil {
+		return fmt.Errorf("failed to parse workflow JSON: %w", err)
+	}
+
+	// Inject positive prompt
+	if node, ok := workflowMap[*posNode].(map[string]interface{}); ok {
+		if inputs, ok := node["inputs"].(map[string]interface{}); ok {
+			inputs["text"] = *positive
+		}
+	} else {
+		return fmt.Errorf("positive node '%s' not found in workflow", *posNode)
+	}
+
+	// Inject negative prompt
+	if node, ok := workflowMap[*negNode].(map[string]interface{}); ok {
+		if inputs, ok := node["inputs"].(map[string]interface{}); ok {
+			inputs["text"] = *negative
+		}
+	} else {
+		return fmt.Errorf("negative node '%s' not found in workflow", *negNode)
+	}
+
+	// Build ComfyUI API payload
+	payload := map[string]interface{}{
+		"prompt":    workflowMap,
+		"client_id": *clientID,
+	}
+
+	payloadBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal payload: %w", err)
+	}
+
+	// Send POST request to ComfyUI /prompt endpoint
+	url := strings.TrimRight(*server, "/") + "/prompt"
+	req, err := http.NewRequest("POST", url, bytes.NewReader(payloadBytes))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request to ComfyUI: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server returned status %d: %s", resp.StatusCode, string(body))
+	}
+
+	var result map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return fmt.Errorf("failed to decode response: %w", err)
+	}
+
+	if pid, ok := result["prompt_id"].(string); ok {
+		fmt.Printf("Successfully queued generation! Prompt ID: %s\n", pid)
+	} else {
+		fmt.Println("Successfully queued generation!")
+	}
+
+	return nil
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -222,8 +342,13 @@ Usage:
   superdoutor get --id ID [flags]
   superdoutor update --id ID [--positive P] [--negative N] [flags]
   superdoutor delete --id ID [flags]
+  superdoutor generate --workflow PATH [--prompt-id ID | --positive P --negative N] [flags]
 
 Flags:
   -d, --db PATH   Database path (default ~/.superdoutor/superdoutor.db)
+  -s, --server URL ComfyUI server URL (default http://192.168.100.2:8188)
+  -c, --client-id ID  ComfyUI client ID (default superdoutor-cli)
+  -p, --pos-node ID   Positive prompt node ID (default 6)
+  -n, --neg-node ID   Negative prompt node ID (default 7)
 `)
 }
