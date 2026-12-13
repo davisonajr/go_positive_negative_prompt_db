@@ -39,6 +39,8 @@ func main() {
 		err = cmdDelete(args)
 	case "generate", "run":
 		err = cmdGenerate(args)
+	case "image":
+		err = cmdImage(args)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -96,12 +98,16 @@ func cmdCreate(args []string) error {
 	positive := fs.String("positive", "", "positive prompt (required)")
 	negative := fs.String("negative", "", "negative prompt (required)")
 	model := fs.String("model", "", "model name used to generate (required in a production build, defaults to \"user\" when run via `go run`)")
-	path := fs.String("db", "", "database path (default ~/.superdoutor/superdoutor.db)")
+	imageID := fs.Int64("imageid", 0, "image id to link a duplet to (required)")
+	path := fs.String("db", "", "database path (default /superdoutor.db)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *positive == "" || *negative == "" {
 		return fmt.Errorf("--positive and --negative are required")
+	}
+	if *imageID <= 0 {
+		return fmt.Errorf("--imageid is required")
 	}
 	if !devMode() && *model == "" {
 		return fmt.Errorf("--model is required (production build)")
@@ -112,11 +118,11 @@ func cmdCreate(args []string) error {
 	}
 	defer db.Close()
 
-	p, err := Create(db, *positive, *negative, *model)
+	p, err := Create(db, *positive, *negative, *model, *imageID)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("created prompt #%d (model: %s)\n", p.ID, p.Model)
+	fmt.Printf("created prompt #%d (model: %s, image: #%d)\n", p.ID, p.Model, *imageID)
 	return nil
 }
 
@@ -165,6 +171,9 @@ func cmdGet(args []string) error {
 		return err
 	}
 	fmt.Printf("#%d\n  positive:   %s\n  negative:   %s\n  created_at: %s\n", p.ID, p.Positive, p.Negative, p.CreatedAt)
+	if p.ImageID.Valid {
+		fmt.Printf("  image_id:   #%d\n", p.ImageID.Int64)
+	}
 	return nil
 }
 
@@ -345,16 +354,19 @@ func usage() {
 
 Usage:
   superdoutor init [flags]           Create ~/.superdoutor/ folder and database
-  superdoutor create --positive P --negative N [--model M] [flags]
+  superdoutor create --positive P --negative N --imageid ID [--model M] [flags]
   superdoutor list [flags]
   superdoutor tui [flags]            Interactive TUI browser (alias: browse)
   superdoutor get --id ID [flags]
   superdoutor update --id ID [--positive P] [--negative N] [flags]
   superdoutor delete --id ID [flags]
   superdoutor generate --workflow PATH [--prompt-id ID | --positive P --negative N] [flags]
+  superdoutor image copy --path PATH [--model M]   Copy an image to ~/.superdoutor/img (stores id)
+  superdoutor image list                            List stored images
 
 Flags:
-  -d, --db PATH   Database path (default ~/.superdoutor/superdoutor.db)
+  --imageid ID   Image id to link a duplet to (required for create)
+  -d, --db PATH   Database path (default /superdoutor.db)
   -m, --model NAME  Model name for the prompt
   -s, --server URL ComfyUI server URL (default http://192.168.100.2:8188)
   -c, --client-id ID  ComfyUI client ID (default superdoutor-cli)
