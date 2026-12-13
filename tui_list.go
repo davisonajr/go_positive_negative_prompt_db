@@ -186,7 +186,7 @@ func newModel(db *sql.DB) (model, error) {
 
 func cmdTUI(args []string) error {
 	path, _ := splitDB(args)
-	db, err := Open(path)
+	db, err := openDB(path)
 	if err != nil {
 		return err
 	}
