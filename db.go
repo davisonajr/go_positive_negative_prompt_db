@@ -29,13 +29,13 @@ type Prompt struct {
 	CreatedAt string
 }
 
-// DBPath returns the default database path under ~/.superdoutor/.
+// DBPath returns the default database path in the current working directory.
 func DBPath() (string, error) {
-	home, err := os.UserHomeDir()
+	cwd, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".superdoutor", "superdoutor.db"), nil
+	return filepath.Join(cwd, "superdoutor.db"), nil
 }
 
 // Open ensures the parent directory exists and opens the sqlite database,

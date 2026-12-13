@@ -96,7 +96,7 @@ func cmdCreate(args []string) error {
 	positive := fs.String("positive", "", "positive prompt (required)")
 	negative := fs.String("negative", "", "negative prompt (required)")
 	model := fs.String("model", "", "model name used to generate (required in a production build, defaults to \"user\" when run via `go run`)")
-	path := fs.String("db", "", "database path (default ~/.superdoutor/superdoutor.db)")
+	path := fs.String("db", "", "database path (default /superdoutor.db)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -354,7 +354,7 @@ Usage:
   superdoutor generate --workflow PATH [--prompt-id ID | --positive P --negative N] [flags]
 
 Flags:
-  -d, --db PATH   Database path (default ~/.superdoutor/superdoutor.db)
+  -d, --db PATH   Database path (default /superdoutor.db)
   -m, --model NAME  Model name for the prompt
   -s, --server URL ComfyUI server URL (default http://192.168.100.2:8188)
   -c, --client-id ID  ComfyUI client ID (default superdoutor-cli)
