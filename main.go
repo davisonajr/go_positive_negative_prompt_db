@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -70,6 +71,10 @@ func splitDB(args []string) (string, []string) {
 	return path, rest
 }
 
+func devMode() bool {
+	return filepath.Base(os.Args[0]) == "main"
+}
+
 func cmdInit(args []string) error {
 	path, _ := splitDB(args)
 	if path == "" {
@@ -90,6 +95,7 @@ func cmdCreate(args []string) error {
 	fs := flag.NewFlagSet("create", flag.ExitOnError)
 	positive := fs.String("positive", "", "positive prompt (required)")
 	negative := fs.String("negative", "", "negative prompt (required)")
+	model := fs.String("model", "", "model name used to generate (required in a production build, defaults to \"user\" when run via `go run`)")
 	path := fs.String("db", "", "database path (default ~/.superdoutor/superdoutor.db)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -97,23 +103,26 @@ func cmdCreate(args []string) error {
 	if *positive == "" || *negative == "" {
 		return fmt.Errorf("--positive and --negative are required")
 	}
-	db, err := Open(*path)
+	if !devMode() && *model == "" {
+		return fmt.Errorf("--model is required (production build)")
+	}
+	db, err := openDB(*path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 
-	p, err := Create(db, *positive, *negative)
+	p, err := Create(db, *positive, *negative, *model)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("created prompt #%d\n", p.ID)
+	fmt.Printf("created prompt #%d (model: %s)\n", p.ID, p.Model)
 	return nil
 }
 
 func cmdList(args []string) error {
 	path, _ := splitDB(args)
-	db, err := Open(path)
+	db, err := openDB(path)
 	if err != nil {
 		return err
 	}
@@ -145,7 +154,7 @@ func cmdGet(args []string) error {
 	if *id <= 0 {
 		return fmt.Errorf("--id is required")
 	}
-	db, err := Open(path)
+	db, err := openDB(path)
 	if err != nil {
 		return err
 	}
@@ -174,7 +183,7 @@ func cmdUpdate(args []string) error {
 	if *positive == "" && *negative == "" {
 		return fmt.Errorf("provide at least one of --positive/--negative")
 	}
-	db, err := Open(path)
+	db, err := openDB(path)
 	if err != nil {
 		return err
 	}
@@ -198,7 +207,7 @@ func cmdDelete(args []string) error {
 	if *id <= 0 {
 		return fmt.Errorf("--id is required")
 	}
-	db, err := Open(path)
+	db, err := openDB(path)
 	if err != nil {
 		return err
 	}
@@ -233,7 +242,7 @@ func cmdGenerate(args []string) error {
 
 	// Fetch prompts from DB if prompt-id is provided
 	if *promptID > 0 {
-		db, err := Open(*dbPath)
+		db, err := openDB(*dbPath)
 		if err != nil {
 			return err
 		}
@@ -336,7 +345,7 @@ func usage() {
 
 Usage:
   superdoutor init [flags]           Create ~/.superdoutor/ folder and database
-  superdoutor create --positive P --negative N [flags]
+  superdoutor create --positive P --negative N [--model M] [flags]
   superdoutor list [flags]
   superdoutor tui [flags]            Interactive TUI browser (alias: browse)
   superdoutor get --id ID [flags]
@@ -346,6 +355,7 @@ Usage:
 
 Flags:
   -d, --db PATH   Database path (default ~/.superdoutor/superdoutor.db)
+  -m, --model NAME  Model name for the prompt
   -s, --server URL ComfyUI server URL (default http://192.168.100.2:8188)
   -c, --client-id ID  ComfyUI client ID (default superdoutor-cli)
   -p, --pos-node ID   Positive prompt node ID (default 6)
