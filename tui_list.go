@@ -3,12 +3,13 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"os"
 
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/list"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/atotto/clipboard"
 )
 
 type PromptItem struct {
@@ -28,17 +29,17 @@ func (i PromptItem) Description() string {
 }
 
 type model struct {
-	list     list.Model
-	db       *sql.DB
-	status   string
-	keys     keyMap
+	list   list.Model
+	db     *sql.DB
+	status string
+	keys   keyMap
 }
 
 type keyMap struct {
-	quit        key.Binding
-	copyPos     key.Binding
-	copyNeg     key.Binding
-	toggleHelp  key.Binding
+	quit       key.Binding
+	copyPos    key.Binding
+	copyNeg    key.Binding
+	toggleHelp key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
@@ -184,20 +185,62 @@ func newModel(db *sql.DB) (model, error) {
 	}, nil
 }
 
-func cmdTUI(args []string) error {
-	path, _ := splitDB(args)
-	db, err := openDB(path)
-	if err != nil {
-		return err
+// truncate shortens s to n runes (rune-aware: never splits UTF-8).
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
 	}
-	defer db.Close()
+	if n < 0 {
+		n = 0
+	}
+	return string(r[:n]) + "..."
+}
 
-	m, err := newModel(db)
+// cmdTUI starts the interactive TUI browser. It is guarded: when stdout or
+// stdin is not a terminal it returns a structured validation error (exit 2)
+// pointing at the JSON list/get commands, before opening the DB.
+func cmdTUI(ctx *cliContext, args []string) Outcome {
+	fs := newFlagSet("tui")
+	var dbFlag string
+	bindDBFlag(fs, &dbFlag)
+	rest, err := parseFlagSet(fs, args)
 	if err != nil {
-		return err
+		return flagParseOutcome("tui", err)
+	}
+	if o := checkNoArgs("tui", rest); o != nil {
+		return *o
+	}
+	if !isTTYReader(ctx.stdin) || !isTTYWriter(ctx.stdout) {
+		actions := []NextAction{
+			{Command: "superdoutor list", Why: "read prompts as JSON instead of the TUI"},
+			{Command: "superdoutor guide", Why: "read the CLI contract and workflow"},
+		}
+		return errOutcome(validationErr(
+			"tui requires a terminal (stdout and stdin)",
+			"use the JSON commands non-interactively: 'superdoutor list' to browse, 'superdoutor get --id <id>' to read one prompt",
+			map[string]interface{}{"command": "tui"},
+		), actions)
+	}
+	h, failOpen := ctx.openExistingDB(dbFlag)
+	if failOpen != nil {
+		return *failOpen
+	}
+	defer h.Close()
+
+	m, err := newModel(h.db)
+	if err != nil {
+		return outcomeFromErr(err, statusNext())
 	}
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
-	_, err = p.Run()
-	return err
+	if _, err := p.Run(); err != nil {
+		return outcomeFromErr(err, []NextAction{{Command: "superdoutor list", Why: "read prompts as JSON instead of the TUI"}})
+	}
+	actions := []NextAction{{Command: "superdoutor list", Why: "list prompts as JSON"}}
+	return Outcome{Data: map[string]interface{}{"status": "exited", "db_path": h.path}, NextActions: actions}
 }
+
+// Keep os referenced for the TTY helpers in fileio.go (os.Stdin/os.Stdout are
+// checked there, not here); this avoids an unused-import churn in this file.
+var _ = os.Stdout
